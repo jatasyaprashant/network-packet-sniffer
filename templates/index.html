@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Network Packet Analysis</title>
+    <link rel="stylesheet" type="text/css" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+    <div class="navbar">
+        <h1 class="dp">Network Packet Analysis</h1>
+    </div>
+    
+    <div class="control-panel">
+        <div class="interface-selection">
+            <label>Select Network Interface:</label>
+            <button class="interface-btn" onclick="selectInterface('All')">All</button>
+            <span id="selected-interface" class="selected-info"></span>
+        </div>
+        
+        <div class="capture-settings">
+            <label for="capture-duration">Capture Duration (seconds):</label>
+            <input type="number" id="capture-duration" class="duration-input" min="1" max="600" value="10" placeholder="Enter duration in seconds">
+            <button onclick="startCapture()" class="btn">Start Capture</button>
+            <div class="timer-display">
+                <span id="timer" class="timer">Time: 0s</span>
+                <span id="packet-count" class="packet-count">Packets: 0</span>
+            </div>
+        </div>
+    </div>
+    
+    <a href="{{ url_for('download_packets') }}" class="btn2">Download</a>
+    <pre>
+                        Live captured packets                                               Packet details
+    </pre>
+    <div class="row">
+        <div id="results" class="container"></div>
+        <div id="details" class="container"></div>
+    </div>
+    
+    <script>
+        let selectedInterface = null;
+        let captureStartTime = null;
+        let timerInterval = null;
+        let pollInterval = null;
+
+        function selectInterface(iface) {
+            selectedInterface = iface;
+            document.getElementById('selected-interface').textContent = `Selected: ${iface}`;
+            // Highlight selected button
+            document.querySelectorAll('.interface-btn').forEach(btn => {
+                btn.style.fontWeight = btn.textContent === iface ? 'bold' : 'normal';
+                btn.style.opacity = btn.textContent === iface ? '1' : '0.6';
+            });
+        }
+
+        function updateTimer() {
+            if (captureStartTime) {
+                const elapsed = Math.floor((Date.now() - captureStartTime) / 1000);
+                document.getElementById('timer').textContent = `Time: ${elapsed}s`;
+            }
+        }
+
+        function startCapture() {
+            if (!selectedInterface) {
+                alert('Please select a network interface first');
+                return;
+            }
+            
+            const duration = document.getElementById('capture-duration').value;
+            
+            if (!duration || duration < 1) {
+                alert('Please enter a valid duration');
+                return;
+            }
+            
+            // Clear previous data
+            document.getElementById('results').innerHTML = '';
+            document.getElementById('details').innerHTML = '';
+            document.getElementById('timer').textContent = 'Time: 0s';
+            document.getElementById('packet-count').textContent = 'Packets: 0';
+            
+            captureStartTime = Date.now();
+            
+            // Update timer every second
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(updateTimer, 100);
+            
+            fetch('/start_capture', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded'
+                },
+                body: `interface=${encodeURIComponent(selectedInterface)}&duration=${duration}`
+            })
+                .then(response => response.json())
+                .then(data => {
+                    console.log('Capture started:', data.message);
+                    
+                    // Start polling for packets immediately
+                    if (pollInterval) clearInterval(pollInterval);
+                    pollInterval = setInterval(() => {
+                        displayPackets();
+                        // Check if capturing is still active
+                        fetch('/is_capturing')
+                            .then(response => response.json())
+                            .then(data => {
+                                if (!data.capturing) {
+                                    clearInterval(pollInterval);
+                                    clearInterval(timerInterval);
+                                    console.log('Capture stopped');
+                                }
+                            });
+                    }, 500);
+                    
+                    // Initial display
+                    displayPackets();
+                })
+                .catch(error => {
+                    console.error('Capture error:', error);
+                    clearInterval(timerInterval);
+                });
+        }
+
+        function displayPackets() {
+            fetch('/captured_packets')
+                .then(response => response.json())
+                .then(data => {
+                    const resultsDiv = document.getElementById('results');
+                    document.getElementById('packet-count').textContent = `Packets: ${data.length}`;
+                    
+                    if (data.length === 0) {
+                        resultsDiv.innerHTML = '<p style="color: #999;">Waiting for packets...</p>';
+                        return;
+                    }
+                    
+                    resultsDiv.innerHTML = '';
+                    data.forEach((packet, index) => {
+                        const row = document.createElement('p');
+                        row.className = 'packet-row';
+                        row.innerHTML = `<a href="#" class="packet-link" onclick="getPacketDetails(${index}); return false;">Packet ${index}</a> | SRC: ${packet.src_ip} | DST: ${packet.dst_ip} | Protocol: ${packet.protocol}`;
+                        resultsDiv.appendChild(row);
+                    });
+                })
+                .catch(error => console.error('Display error:', error));
+        }
+
+        function getPacketDetails(index) {
+            fetch(`/packet/${index}`)
+                .then(response => response.json())
+                .then(data => {
+                    const detailsDiv = document.getElementById('details');
+                    detailsDiv.innerHTML = `<h2>Packet #${index} Details</h2>
+                                            <p><strong>Source IP:</strong> ${data.src_ip}</p>
+                                            <p><strong>Destination IP:</strong> ${data.dst_ip}</p>
+                                            <p><strong>Protocol:</strong> ${data.protocol}</p>
+                                            <p><strong>Source Port:</strong> ${data.src_port || 'N/A'}</p>
+                                            <p><strong>Destination Port:</strong> ${data.dst_port || 'N/A'}</p>
+                                            <p><strong>Packet Length:</strong> ${data.packet_len} bytes</p>`;
+                })
+                .catch(error => console.error('Details error:', error));
+        }
+
+    </script>
+</body>
+
+</html>
